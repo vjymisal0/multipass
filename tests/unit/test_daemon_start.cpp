@@ -175,15 +175,31 @@ TEST_F(TestDaemonStart, exitlessSshProcessExceptionDoesNotShowMessage)
     EXPECT_TRUE(status.ok());
 }
 
-TEST_F(TestDaemonStart, unknownStateDoesNotStart)
+TEST_F(TestDaemonStart, unknownStateRetriesSshWithoutStartingTheVmAgain)
 {
     auto mock_vm = make_mock_vm(VMState::unknown);
     EXPECT_CALL(*mock_vm, start()).Times(0);
+    EXPECT_CALL(*mock_vm, wait_until_ssh_up).WillOnce(Return());
 
     auto daemon = make_daemon(std::move(mock_vm));
     auto status = start_instance(*daemon);
 
-    EXPECT_FALSE(status.ok());
+    EXPECT_TRUE(status.ok());
+}
+
+TEST_F(TestDaemonStart, unknownStateStillUnreachableReportsSshTimeout)
+{
+    auto mock_vm = make_mock_vm(VMState::unknown);
+    EXPECT_CALL(*mock_vm, start()).Times(0);
+    EXPECT_CALL(*mock_vm, wait_until_ssh_up)
+        .WillOnce(Throw(mp::SSHTimeoutException{"ssh timeout"}));
+
+    auto daemon = make_daemon(std::move(mock_vm));
+    const auto status = start_instance(*daemon);
+
+    expect_readiness_error(status,
+                           grpc::StatusCode::DEADLINE_EXCEEDED,
+                           mp::ReadinessError::SSH_TIMEOUT);
 }
 
 TEST_F(TestDaemonStart, suspendingStateDoesNotStartHasError)
